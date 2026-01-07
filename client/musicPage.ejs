@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <title>Home</title>
+        <link rel="stylesheet" href="styles_musicpage.css">
+    </head>
+    <body style ="flex-direction:row; display: flex;" background="musicalBG.jpg">
+        <div style = "display: flex; flex: 1 1 0; flex-direction:column;">
+            <div class="welcome" style="flex: 1 1 0;">
+                <h4>
+                    Welcome to musicDemo
+                </h4>
+            </div>
+
+
+
+
+            <div style = "display: flex; flex-direction:column; flex: 4 1 0;">
+                <script src="pitchdetect.js"></script>
+                
+                <button onclick="startPitchDetect();">Start</button>
+
+                <div id="detector" class="vague">
+                    <div class="pitch"><span id="pitch">--</span>Hz</div>
+                    <div class="note"><span id="note">--</span></div>   
+                    <canvas id="output" width=300 height=42></canvas>
+                    <div id="detune"><span id="detune_amt">--</span><span id="flat">cents &#9837;</span><span id="sharp">cents &#9839;</span></div>
+                </div>
+
+                <!-- just used for debugging
+                <canvas id="waveform" width="512" height="256"></canvas>
+                -->
+
+                <script type="text/javascript">
+
+                    var _gaq = _gaq || [];
+                    _gaq.push(['_setAccount', 'UA-35593052-1']);
+                    _gaq.push(['_trackPageview']);
+
+                    (function() {
+                        var ga = document.createElement('script'); ga.type = 'text/javascript'; ga.async = true;
+                        ga.src = ('https:' == document.location.protocol ? 'https://ssl' : 'http://www') + '.google-analytics.com/ga.js';
+                        var s = document.getElementsByTagName('script')[0]; s.parentNode.insertBefore(ga, s);
+                    })();
+                </script>
+            </div>
+            <div style = "flex: 5 1 0;">
+                <form id="upload">
+                    <label for="file">File to upload</label>
+                    <input type="file" id="file" accept="image/*">
+                
+                    <button>Upload</button>
+                </form>
+            </div>
+        </div>
+
+        <div id="screens" style="display: flex; image-rendering:pixelated; flex: 6 1 0; flex-direction:column;">
+            <div>
+                <canvas id="topCanvas" width="1200" height="400" style="border:1px solid #000000; image-rendering:pixelated; background-color:white;"></canvas>
+            </div>
+            <div>
+                <canvas id="bottomCanvas" width="1200" height="400" style="border:1px solid #000000; image-rendering:pixelated; background-color:white;"></canvas>
+            </div>
+        </div>
+    </body>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+    <script>
+
+        
+        canvi = {
+            'top': document.getElementById("topCanvas"),
+            'bottom': document.getElementById("bottomCanvas")
+        };
+
+        cti = {
+            'top': topCanvas.getContext("2d"),
+            'bottom': bottomCanvas.getContext("2d")
+        };
+
+        currentNotes = {
+            'top': [],
+            'bottom': []
+        };
+
+        var socket = io();
+
+        var notes = [];
+
+        var currentNoteIndex = 0;
+
+        var currentNoteSung = 0;
+
+        var nextScreenChange = 'top'
+
+        var correctNoteCheck = true;
+        
+        var stopOnWrongNote = true;
+
+        var playedNoteList = [];
+
+        function getNoteYPos(note) {
+            letterCode = note['letter'].charCodeAt(0);
+            if (letterCode < 67) {
+                letterCode += 7
+            }
+            letterCode -= 67
+            retVal = (letterCode * 25) + 50
+            octaveOffset = 400 - ((note['octave'] - 4) * 175)
+            retVal = octaveOffset - retVal
+            return (retVal)
+        }
+
+        socket.emit('musicRequest',{});
+
+        socket.on('musicReturn', function(data) {
+            notes = data.retNotes;
+            console.log(notes)
+            uniqueNotes = [];
+            uniqueNoteIndexes = [];
+            for (i in notes) {
+                notes[i]['correctlyPlayed'] = 'notPlayed'
+                thisNote = {...notes[i]}
+                delete thisNote['length']
+                thisNote['index'] = i
+                if (uniqueNotes.length == 0 || uniqueNotes[uniqueNotes.length - 1]['letter'] != thisNote['letter']) {
+                    uniqueNotes.push(thisNote)
+                    uniqueNoteIndexes.push(parseInt(thisNote['index']))
+                    playedNoteList.push('notPlayed')
+                }
+            }
+            // console.log(uniqueNotes)
+            currentNotes['top'] = fillNotes(notes);
+            currentNotes['bottom'] = fillNotes(notes);
+            // console.log(notes);
+            for (thisScreen in currentNotes) {
+                drawScreen(thisScreen);
+            };
+        });
+
+        function nextNotesPage() {
+            currentNotes[nextScreenChange] = fillNotes(notes);
+            drawScreen(nextScreenChange)
+            if (nextScreenChange == 'top') {
+                nextScreenChange = 'bottom';
+            }
+            else {
+                nextScreenChange = 'top';
+            };
+        }
+
+        function resetNotesPage() {
+            currentNoteIndex = 0
+            currentNoteSung = 0
+            previousNote = null
+            for (i in notes) {
+                notes[i]['correctlyPlayed'] = 'notPlayed'
+            };
+            for (i in uniqueNotes) {
+                playedNoteList[i] = 'notPlayed'
+            }
+            window.playedPitches = []
+            currentNotes['top'] = []
+            currentNotes['bottom'] = []
+            currentNotes['top'] = fillNotes(notes);
+            currentNotes['bottom'] = fillNotes(notes);
+            nextScreenChange = 'top'
+            for (thisScreen in currentNotes) {
+                drawScreen(thisScreen);
+            };
+        }
+
+        document.addEventListener('keydown', function(event) {
+            if (event.keyCode == 32) {
+
+                //console.log(notes)
+                //console.log(uniqueNoteIndexes)
+                //console.log(uniqueNotes)
+
+                nextNotesPage();
+                if (correctNoteCheck == true) {
+                    firstNoteIndex = -1;
+                    if (nextScreenChange == 'top') {
+                        firstNoteIndex = uniqueNoteIndexes.indexOf(notes.indexOf(currentNotes['top'][0])) 
+                    }
+                    else {
+                        firstNoteIndex = uniqueNoteIndexes.indexOf(notes.indexOf(currentNotes['bottom'][0]))
+                    }
+
+                    //console.log(firstNoteIndex)
+
+                    while (playedNoteList.indexOf('notPlayed') < firstNoteIndex) {
+                        playedNoteList[playedNoteList.indexOf('notPlayed')] = 'played'
+                    }
+
+                }
+            }
+            if (event.keyCode == 8) {
+                resetNotesPage();
+            }
+        });
+        
+        previousNote = null
+
+        function checkNotes() {
+            playedPitches = window.playedPitches
+            numOfCheckNotes = 4
+
+            if (correctNoteCheck == true && playedPitches.length != 0) {
+                lastPlayedPitch = playedPitches[playedPitches.length - 1]
+                if (previousNote == null || previousNote['letter'] != lastPlayedPitch['letter']) {
+                    currentPlayingNoteIndex = playedNoteList.indexOf('notPlayed')
+
+                    if (stopOnWrongNote && playedNoteList[currentPlayingNoteIndex - 1] == 'incorrectlyPlayed') {
+                        currentPlayingNoteIndex -= 1;
+                    }
+
+                    //console.log('Last played note: ', lastPlayedPitch);
+                    //console.log(uniqueNotes, currentPlayingNoteIndex);
+                    //console.log('Note to play: ', uniqueNotes[currentPlayingNoteIndex]);
+                    startIndex = currentNoteSung
+                    endIndex = startIndex + currentNotes[nextScreenChange].length
+                    while (!(uniqueNoteIndexes.includes(endIndex))) {
+                        endIndex -= 1
+                    }
+                    endIndex = uniqueNoteIndexes.indexOf(endIndex);
+
+                    indexOfNotesPlayed = uniqueNoteIndexes[currentPlayingNoteIndex]
+                    notesBeingPlayed = [indexOfNotesPlayed]
+                    indexOfNotesPlayed += 1
+                    
+                    
+
+                    while (indexOfNotesPlayed < notes.length && notes[notesBeingPlayed[0]]['letter'] == notes[indexOfNotesPlayed]['letter']) {
+                        notesBeingPlayed.push(indexOfNotesPlayed);
+                        indexOfNotesPlayed += 1;
+                    }
+
+                    //console.log(notesBeingPlayed)
+                    //console.log(endIndex,currentPlayingNoteIndex)
+
+                    if (lastPlayedPitch['letter'] == uniqueNotes[currentPlayingNoteIndex]['letter']) {
+                        playedNoteList[currentPlayingNoteIndex] = 'played'
+                        for (notePlayedIndex in notesBeingPlayed) {
+                            notePlayed = notesBeingPlayed[notePlayedIndex]
+                            notes[notePlayed]['correctlyPlayed'] = 'correctlyPlayed'
+                        }
+                    }
+                    else {
+                        playedNoteList[currentPlayingNoteIndex] = 'incorrectlyPlayed'
+                        for (notePlayedIndex in notesBeingPlayed) {
+                            notePlayed = notesBeingPlayed[notePlayedIndex]
+                            notes[notePlayed]['correctlyPlayed'] = 'incorrectlyPlayed'
+                        }
+                        window.playedPitches = []
+                    }
+                    if (endIndex == currentPlayingNoteIndex) {
+                        nextNotesPage();
+                    }
+                    drawScreen(nextScreenChange)
+                }
+                previousNote = lastPlayedPitch
+                
+
+                
+            }
+
+            if (correctNoteCheck == false) {
+                if (playedPitches.length >= numOfCheckNotes) {
+                    //console.log(playedPitches[playedPitches.length - 5], playedPitches[playedPitches.length - 4],playedPitches[playedPitches.length - 3],playedPitches[playedPitches.length - 2],playedPitches[playedPitches.length - 1])
+                    //console.log(playedPitches[playedPitches.length - 1]['letter'], currentNotes[nextScreenChange][currentNotes[nextScreenChange].length - 1]['letter'])
+                    correctPlaying = true
+                    startIndex = currentNoteSung
+                    endIndex = startIndex + currentNotes[nextScreenChange].length
+                    //console.log(endIndex)
+                    //console.log(uniqueNoteIndexes)
+                    while (!(uniqueNoteIndexes.includes(startIndex))) {
+                        startIndex -= 1
+                    }
+                    while (!(uniqueNoteIndexes.includes(endIndex))) {
+                        endIndex -= 1
+                    }
+                    //console.log(endIndex)
+                    startIndex = uniqueNoteIndexes.indexOf(startIndex);
+                    endIndex = uniqueNoteIndexes.indexOf(endIndex);
+                    
+                    //temporary fix for last note not being included
+                    if (endIndex == uniqueNoteIndexes.length - 1) {
+                        endIndex += 1;
+                    }
+
+                    //console.log(currentNoteSung)
+                    //console.log(startIndex, endIndex)
+                    //console.log(uniqueNotes)
+
+                    notesToTest = numOfCheckNotes
+                    if (numOfCheckNotes > endIndex - startIndex) {
+                        notesToTest = endIndex - startIndex
+                    }
+                    for(let i = 1; i < notesToTest + 1; i++){
+                        //console.log(i,uniqueNotes[endIndex - i]['letter'])
+                        if (playedPitches[playedPitches.length - i]['letter'] != uniqueNotes[endIndex - i]['letter']) {
+                            correctPlaying = false
+                        }
+                    }
+                    if (correctPlaying == true) {
+                        //console.log(playedPitches[playedPitches.length - 5], playedPitches[playedPitches.length - 4],playedPitches[playedPitches.length - 3],playedPitches[playedPitches.length - 2],playedPitches[playedPitches.length - 1])
+                        nextNotesPage();
+                        window.playedPitches = []
+                    }
+                }
+            }
+        };
+        setInterval(checkNotes, 100);
+
+        function fillNotes(notes) {
+            if (nextScreenChange == 'top' && currentNotes['bottom']) {
+                currentNoteSung += currentNotes['bottom'].length
+            }
+            else if (currentNotes['top']){
+                currentNoteSung += currentNotes['top'].length
+            }
+            if (currentNoteIndex < notes.length - 1) {
+                let thisCurrentNotes = [];
+                let noteLens = 0;
+                while (noteLens < 2) {
+                    newNote = notes[currentNoteIndex];
+                    noteLens += newNote['length'];
+                    thisCurrentNotes.push(newNote);
+                    currentNoteIndex += 1;
+                }
+                return (thisCurrentNotes);
+            }
+        };
+
+        function drawScreen(side) {
+            let canvas = canvi[side];
+            let notes = currentNotes[side];
+            let ctx = cti[side];
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = 'grey';
+            ctx.fillRect(0, 100, canvas.width, 1);
+            ctx.fillRect(0, 150, canvas.width, 1);
+            ctx.fillRect(0, 200, canvas.width, 1);
+            ctx.fillRect(0, 250, canvas.width, 1);
+            ctx.fillRect(0, 300, canvas.width, 1);
+
+            let startX = 50;
+            for (noteIndex in notes) {
+                oldStartX = startX
+                note = notes[noteIndex];
+                correctPlayedNote = note['correctlyPlayed']
+                if (correctPlayedNote == 'notPlayed') {
+                    ctx.strokeStyle = 'black';
+                }
+                if (correctPlayedNote == 'correctlyPlayed') {
+                    //console.log('correct: ', note)
+                    ctx.strokeStyle = 'green';
+                }
+                if (correctPlayedNote == 'incorrectlyPlayed') {
+                    //console.log('incorrect: ', note)
+                    ctx.strokeStyle = 'red';
+                }
+                if (correctPlayedNote == 'almostCorrectlyPlayed') {
+                    ctx.strokeStyle = 'orange';
+                }
+                ctx.lineWidth = 5;
+                
+                yPos = getNoteYPos(note);
+
+                if (yPos >= 350) {
+                    ctx.fillStyle = 'grey';
+                    ctx.fillRect(startX - 50, 350, 100, 1);
+                }
+
+                if (note['length'] == 1/4) {
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath();
+                    ctx.arc(startX, yPos, 25, 0, 2 * Math.PI);
+                    ctx.fill();
+                    ctx.stroke();
+                    startX += 150;
+                }
+
+                if (note['length'] == 1/2) {
+                    ctx.fillStyle = 'white';
+                    ctx.beginPath();
+                    ctx.arc(startX, yPos, 25, 0, 2 * Math.PI);
+                    ctx.fill();
+                    ctx.stroke();
+                    startX += 300;
+                }
+
+                //Accidentals
+                accidentalOffset = 60
+                accidentalLength = 20
+                ctx.lineWidth = 3;
+                if (note['letter'].length > 1) {
+                    if (note['letter'][1] == '#') {
+                        ctx.strokeStyle = 'blue'
+
+                        sharpPositions = []
+                        topBar = [oldStartX - accidentalOffset, yPos - (accidentalOffset * (2/3)),oldStartX, yPos - (accidentalOffset * (2/3))]
+                        sharpPositions.push(topBar)
+                        bottomBar = [oldStartX - accidentalOffset, yPos -(accidentalOffset * (1/3)),oldStartX, yPos - (accidentalOffset * (1/3))]
+                        sharpPositions.push(bottomBar)
+                        leftBar = [oldStartX - (accidentalOffset * (2/3)), yPos - accidentalOffset,oldStartX - (accidentalOffset * (2/3)), yPos]
+                        sharpPositions.push(leftBar)
+                        rightBar = [oldStartX - (accidentalOffset * (1/3)), yPos - accidentalOffset,oldStartX - (accidentalOffset * (1/3)), yPos]
+                        sharpPositions.push(rightBar)
+
+                        for (sharpLine in sharpPositions) {
+                            ctx.beginPath()
+                            thisLine = sharpPositions[sharpLine]
+                            ctx.moveTo(thisLine[0], thisLine[1])
+                            ctx.lineTo(thisLine[2], thisLine[3])
+                            ctx.stroke()
+                        };
+                    }
+                }
+
+                
+            }
+        };
+
+
+
+
+    </script>
+
+
+</html>
